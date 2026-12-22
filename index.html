@@ -870,6 +870,38 @@
         return function() { unsubscribes.forEach(function(u) { u && u(); }); };
     }
 
+    // ===== PEDIDOS DE DELIVERY (lancados pela loja) =====
+    async function salvarPedidoDelivery(storeId, pedido) {
+        const ref = db.collection("stores").doc(storeId).collection("pedidos_delivery");
+        const docRef = await ref.add({ ...pedido, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
+        return docRef.id;
+    }
+    async function atualizarPedidoDelivery(storeId, pedidoId, dados) {
+        await db.collection("stores").doc(storeId).collection("pedidos_delivery").doc(pedidoId)
+            .update({ ...dados, updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
+    }
+    async function deletarPedidoDelivery(storeId, pedidoId) {
+        await db.collection("stores").doc(storeId).collection("pedidos_delivery").doc(pedidoId).delete();
+    }
+    function ouvirPedidosDelivery(storeId, callback) {
+        const ref = db.collection("stores").doc(storeId).collection("pedidos_delivery");
+        return ref.onSnapshot(function(snap) {
+            const arr = snap.docs.map(function(d) { return { ...d.data(), id: d.id, storeId: storeId }; });
+            arr.sort(function(a, b) { return ((b.createdAt && b.createdAt.seconds) || 0) - ((a.createdAt && a.createdAt.seconds) || 0); });
+            callback(arr);
+        }, function(err) { console.error("Firebase pedidos_delivery erro:", err); callback([]); });
+    }
+    function ouvirTodosPedidosDelivery(lojas, callback) {
+        const unsubscribes = lojas.map(function(loja) {
+            const ref = db.collection("stores").doc(loja.id).collection("pedidos_delivery");
+            return ref.onSnapshot(function(snap) {
+                const arr = snap.docs.map(function(d) { return { ...d.data(), id: d.id, storeId: loja.id, storeName: loja.name }; });
+                callback(loja.id, arr);
+            }, function(err) { console.error("Firebase pedidos_delivery erro " + loja.id + ":", err); });
+        });
+        return function() { unsubscribes.forEach(function(u) { u && u(); }); };
+    }
+
     // ===== METAS (lançadas pelo Admin) =====
     async function salvarMetas(metas) {
         const ref = db.collection("config").doc("metas");
@@ -921,6 +953,7 @@
         salvarVenda, deletarVenda, atualizarVenda, proximoTicket, ouvirVendas, ouvirTodasVendas,
         salvarVendedoras, ouvirVendedoras,
         salvarFrete, atualizarFrete, deletarFrete, ouvirTodosFretes,
+        salvarPedidoDelivery, atualizarPedidoDelivery, deletarPedidoDelivery, ouvirPedidosDelivery, ouvirTodosPedidosDelivery,
         salvarTester, atualizarTester, deletarTester, ouvirTesters, ouvirTodosTesters,
         salvarInsumos, ouvirInsumos, ouvirTodosInsumos,
         salvarMovInsumo, ouvirMovInsumos, ouvirTodasMovInsumos,
@@ -1139,6 +1172,7 @@ function App() {
     const [vales, setVales] = useState([]);
     const [cashbacks, setCashbacks] = useState([]);
     const [inventariosDiarios, setInventariosDiarios] = useState([]);
+    const [pedidosDelivery, setPedidosDelivery] = useState([]);
     const [syncStatus, setSyncStatus] = useState('loading');
     const [loading, setLoading] = useState(false);
     const unsubscribeRef = useRef([]);
@@ -1176,7 +1210,8 @@ function App() {
             const unsubVales = window.TrocaDB.ouvirValePresente(currentStore.id, (v) => setVales(v));
             const unsubCashback = window.TrocaDB.ouvirCashback(currentStore.id, (v) => setCashbacks(v));
             const unsubInvDiario = window.TrocaDB.ouvirInventariosDiarios(currentStore.id, (d) => setInventariosDiarios(d));
-            unsubscribeRef.current = [unsubExchanges, unsubInventory, unsubMetas, unsubMetasVend, unsubVendas, unsubVendedoras, unsubCampanhas, unsubFechLoja, unsubTesters, unsubInsumos, unsubMovs, unsubTransf, unsubVales, unsubCashback, unsubInvDiario];
+            const unsubPedidosDel = window.TrocaDB.ouvirPedidosDelivery(currentStore.id, (p) => setPedidosDelivery(p));
+            unsubscribeRef.current = [unsubExchanges, unsubInventory, unsubMetas, unsubMetasVend, unsubVendas, unsubVendedoras, unsubCampanhas, unsubFechLoja, unsubTesters, unsubInsumos, unsubMovs, unsubTransf, unsubVales, unsubCashback, unsubInvDiario, unsubPedidosDel];
         } catch(e) {
             console.error(e);
             setSyncStatus('offline');
@@ -1242,6 +1277,7 @@ function App() {
                             { id: 'vendas',       icon: '🛒', label: 'Vendas' },
                             { id: 'history',      icon: '📋', label: 'Historico' },
                             { id: 'fechamento',   icon: '🧾', label: 'Fechamento' },
+                            { id: 'delivery',     icon: '🛵', label: 'Pedidos Delivery' },
                             { id: 'inventory',    icon: '📦', label: 'Estoque' },
                             { id: 'insumos',      icon: '🧺', label: 'Insumos' },
                             { id: 'testers',      icon: '🧪', label: 'Testers' },
@@ -1272,6 +1308,8 @@ function App() {
                     <VendasPage storeId={currentStore.id} storeName={currentStore.name} inventory={inventory} vendas={vendas} vendedoras={vendedoras} campanhas={campanhasLoja} onSaveVendedoras={handleSaveVendedoras} showToast={showToast} />}
                 {currentPage === 'fechamento' &&
                     <FechamentoPage storeId={currentStore.id} storeName={currentStore.name} exchanges={exchanges} metas={metas} vendedoras={vendedoras} fechamentos={fechamentosLoja} showToast={showToast} />}
+                {currentPage === 'delivery' &&
+                    <PedidosDeliveryPage storeId={currentStore.id} storeName={currentStore.name} pedidos={pedidosDelivery} vendedoras={vendedoras} showToast={showToast} />}
                 {currentPage === 'inventory' &&
                     <InventoryPage inventory={inventory} onSave={handleSaveInventory} showToast={showToast} />}
                 {currentPage === 'insumos' &&
@@ -3922,6 +3960,181 @@ function calcFechTotais(f) {
     const fretesCliente = (f.acessorios || []).filter(a => (a.fretePagoCliente || 'Sim') === 'Sim').reduce((s, a) => s + num(a.valorFrete), 0);
     const fretesEmpresa = totalFretesAcc - fretesCliente;
     return { totalCredito, totalCreditoVista, totalCreditoParcelado, totalPix, totalNF, totalVendido, totalSaidas, abertura, saldoDinheiro, totalAcessorios, totalDelivery, totalFretesAcc, fretesCliente, fretesEmpresa };
+}
+
+function PedidosDeliveryPage({ storeId, storeName, pedidos, vendedoras, showToast }) {
+    const hoje = new Date().toISOString().slice(0, 10);
+    const vazio = { date: hoje, numeroPedido: '', clienteNome: '', clienteTelefone: '', clienteCPF: '', endereco: '', canal: 'WhatsApp', valorPedido: '', valorFrete: '', fretePagoPor: 'Empresa', vendedora: '' };
+    const [f, setF] = useState(vazio);
+    const [editId, setEditId] = useState(null);
+    const [saving, setSaving] = useState(false);
+    const set = (k, v) => setF(p => ({ ...p, [k]: v }));
+    const limpar = () => { setF({ ...vazio, date: f.date }); setEditId(null); };
+
+    const syncFechamento = async (pedidoId, p) => {
+        try {
+            const fech = (await window.TrocaDB.getFechamento(storeId, p.date)) || {};
+            const acc = (fech.acessorios || []).filter(a => a.pedidoId !== pedidoId);
+            acc.push({
+                id: Date.now(), pedidoId, origem: 'Delivery', tipoVenda: 'Delivery',
+                valorVenda: num(p.valorPedido), valorFrete: num(p.valorFrete),
+                fretePagoCliente: p.fretePagoPor === 'Cliente' ? 'Sim' : 'Nao',
+                customerName: p.clienteNome, vendedora: p.vendedora || ''
+            });
+            await window.TrocaDB.salvarFechamento(storeId, p.date, { acessorios: acc, storeName });
+        } catch (e) { console.warn('sync fechamento pedido:', e); }
+    };
+
+    const handleSave = async () => {
+        if (!f.numeroPedido.trim() || !f.clienteNome.trim()) { showToast('Preencha o nº do pedido e o nome da cliente', 'error'); return; }
+        const p = {
+            date: f.date, numeroPedido: f.numeroPedido.trim(), clienteNome: f.clienteNome.trim(),
+            clienteTelefone: f.clienteTelefone.trim(), clienteCPF: f.clienteCPF.trim(), endereco: f.endereco.trim(),
+            canal: f.canal, valorPedido: num(f.valorPedido), valorFrete: num(f.valorFrete),
+            fretePagoPor: f.fretePagoPor, vendedora: f.vendedora || ''
+        };
+        setSaving(true);
+        try {
+            let pid;
+            if (editId) { await window.TrocaDB.atualizarPedidoDelivery(storeId, editId, p); pid = editId; }
+            else { pid = await window.TrocaDB.salvarPedidoDelivery(storeId, p); }
+            await syncFechamento(pid, p);
+            showToast(editId ? 'Pedido atualizado! Frete somado ao fechamento ✅' : 'Pedido salvo! Frete somado ao fechamento ✅');
+            limpar();
+        } catch (e) { console.error(e); showToast('Erro ao salvar pedido', 'error'); }
+        finally { setSaving(false); }
+    };
+
+    const handleEdit = (ped) => {
+        setF({
+            date: ped.date || hoje, numeroPedido: ped.numeroPedido || '', clienteNome: ped.clienteNome || '',
+            clienteTelefone: ped.clienteTelefone || '', clienteCPF: ped.clienteCPF || '', endereco: ped.endereco || '',
+            canal: ped.canal || 'WhatsApp', valorPedido: ped.valorPedido ? String(ped.valorPedido) : '',
+            valorFrete: ped.valorFrete ? String(ped.valorFrete) : '', fretePagoPor: ped.fretePagoPor || 'Empresa', vendedora: ped.vendedora || ''
+        });
+        setEditId(ped.id);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+    };
+
+    const handleDelete = async (ped) => {
+        if (!confirm('Excluir o pedido ' + (ped.numeroPedido || '') + '?')) return;
+        try {
+            await window.TrocaDB.deletarPedidoDelivery(storeId, ped.id);
+            const fech = await window.TrocaDB.getFechamento(storeId, ped.date);
+            if (fech && fech.acessorios) {
+                await window.TrocaDB.salvarFechamento(storeId, ped.date, { acessorios: fech.acessorios.filter(a => a.pedidoId !== ped.id), storeName });
+            }
+            showToast('Pedido excluído');
+        } catch (e) { console.error(e); showToast('Erro ao excluir', 'error'); }
+    };
+
+    const imprimir = (ped) => {
+        const dataFmt = ped.date ? new Date(ped.date + 'T00:00:00').toLocaleDateString('pt-BR') : '';
+        const html = '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Pedido ' + (ped.numeroPedido || '') + '</title><style>'
+            + 'body{font-family:Arial,sans-serif;color:#1a1a1a;max-width:420px;margin:0 auto;padding:22px}'
+            + '.cab{text-align:center;border-bottom:2px solid #8a4f58;padding-bottom:10px;margin-bottom:14px}'
+            + '.cab h1{font-size:18px;color:#8a4f58;margin:0;letter-spacing:1px}'
+            + '.ped{font-size:13px;color:#555;margin-top:4px}'
+            + 'h2{font-size:12px;letter-spacing:1px;color:#8a4f58;text-transform:uppercase;border-bottom:1px solid #e6d8d0;padding-bottom:3px;margin:16px 0 6px}'
+            + '.big{font-size:19px;font-weight:700}'
+            + '.linha{font-size:15px;margin:3px 0}'
+            + '.end{font-size:15px;margin-top:6px;padding:10px;background:#faf6f2;border-radius:8px;line-height:1.5}'
+            + '.rem{font-size:13px;color:#555}'
+            + '@media print{body{padding:4px}}</style></head><body>'
+            + '<div class="cab"><h1>PEDIDO DE ENTREGA</h1><div class="ped">Pedido Nº ' + (ped.numeroPedido || '-') + ' &middot; ' + (ped.canal || '') + ' &middot; ' + dataFmt + '</div></div>'
+            + '<h2>Destinatário</h2>'
+            + '<div class="big">' + (ped.clienteNome || '') + '</div>'
+            + (ped.clienteTelefone ? '<div class="linha">📞 ' + ped.clienteTelefone + '</div>' : '')
+            + (ped.clienteCPF ? '<div class="linha">CPF: ' + ped.clienteCPF + '</div>' : '')
+            + (ped.endereco ? '<div class="end">📍 ' + ped.endereco + '</div>' : '')
+            + '<h2>Remetente</h2>'
+            + '<div class="rem">' + storeName + ' — M.Anjos / Avatim</div>'
+            + '</body></html>';
+        const w = window.open('', '_blank');
+        if (!w) { showToast('Permita pop-ups para imprimir', 'error'); return; }
+        w.document.write(html); w.document.close(); w.focus(); setTimeout(() => w.print(), 400);
+    };
+
+    const Toggle = ({ val, opcoes, onPick }) => (
+        <div style={{ display: 'flex', gap: '0.5rem' }}>
+            {opcoes.map(o => (
+                <button key={o} type="button" className={'btn btn-small ' + (val === o ? 'btn-primary' : 'btn-outline')} style={{ flex: 1 }} onClick={() => onPick(o)}>{o}</button>
+            ))}
+        </div>
+    );
+
+    const recentes = (pedidos || []).slice(0, 60);
+
+    return (
+        <div>
+            <div className="header">
+                <h1 className="page-title">🛵 Pedidos de Delivery</h1>
+                <p className="page-subtitle">Cadastre o pedido, imprima a etiqueta de entrega e o frete já entra no fechamento do dia.</p>
+            </div>
+
+            <div className="card">
+                <h2 className="card-title">{editId ? '✏️ Editar Pedido' : '➕ Novo Pedido'}</h2>
+                <div className="form-row">
+                    <div className="form-group"><label className="form-label">Data</label><input type="date" className="form-input" value={f.date} onChange={e => set('date', e.target.value)} /></div>
+                    <div className="form-group"><label className="form-label">Nº do Pedido *</label><input className="form-input" value={f.numeroPedido} onChange={e => set('numeroPedido', e.target.value)} placeholder="Ex: 1048" /></div>
+                    <div className="form-group"><label className="form-label">Canal</label><Toggle val={f.canal} opcoes={['WhatsApp', 'Loja']} onPick={v => set('canal', v)} /></div>
+                </div>
+                <div className="form-row">
+                    <div className="form-group"><label className="form-label">Nome da Cliente *</label><input className="form-input" value={f.clienteNome} onChange={e => set('clienteNome', e.target.value)} placeholder="Nome completo" /></div>
+                    <div className="form-group"><label className="form-label">Contato / Telefone</label><input className="form-input" inputMode="tel" value={f.clienteTelefone} onChange={e => set('clienteTelefone', e.target.value)} placeholder="(11) 90000-0000" /></div>
+                    <div className="form-group"><label className="form-label">CPF</label><input className="form-input" inputMode="numeric" value={f.clienteCPF} onChange={e => set('clienteCPF', e.target.value)} placeholder="000.000.000-00" /></div>
+                </div>
+                <div className="form-row">
+                    <div className="form-group" style={{ flex: 2 }}><label className="form-label">Endereço de Entrega</label><input className="form-input" value={f.endereco} onChange={e => set('endereco', e.target.value)} placeholder="Rua, nº, compl., bairro, cidade" /></div>
+                    <div className="form-group"><label className="form-label">Vendedora</label>
+                        <select className="form-select" value={f.vendedora} onChange={e => set('vendedora', e.target.value)}>
+                            <option value="">—</option>
+                            {(vendedoras || []).filter(v => !v.arquivada).map(v => <option key={v.id} value={v.nome}>{v.nome}</option>)}
+                        </select>
+                    </div>
+                </div>
+                <div className="form-row">
+                    <div className="form-group"><label className="form-label">Valor do Pedido (R$)</label><input type="text" inputMode="decimal" className="form-input" value={f.valorPedido} onChange={e => set('valorPedido', e.target.value)} placeholder="0,00" /></div>
+                    <div className="form-group"><label className="form-label">Valor do Frete (R$)</label><input type="text" inputMode="decimal" className="form-input" value={f.valorFrete} onChange={e => set('valorFrete', e.target.value)} placeholder="0,00" /></div>
+                    <div className="form-group"><label className="form-label">Frete pago por</label><Toggle val={f.fretePagoPor} opcoes={['Empresa', 'Cliente']} onPick={v => set('fretePagoPor', v)} /></div>
+                </div>
+                <div style={{ display: 'flex', gap: '0.75rem', marginTop: '1rem', flexWrap: 'wrap' }}>
+                    <button className="btn btn-success" onClick={handleSave} disabled={saving} style={{ flex: 1, minWidth: '160px' }}>{saving ? '⏳ Salvando...' : (editId ? '💾 Salvar alterações' : '✅ Salvar Pedido')}</button>
+                    {editId && <button className="btn btn-secondary" onClick={limpar} style={{ minWidth: '120px' }}>Cancelar edição</button>}
+                </div>
+            </div>
+
+            <div className="card">
+                <h2 className="card-title">📋 Pedidos Recentes</h2>
+                {recentes.length === 0 ? (
+                    <div style={{ color: 'var(--text-muted)' }}>Nenhum pedido cadastrado ainda.</div>
+                ) : (
+                    <div className="table-container">
+                        <table className="table" style={{ fontSize: '0.88rem' }}>
+                            <thead><tr><th>Data</th><th>Nº</th><th>Cliente</th><th>Telefone</th><th>Canal</th><th>Frete</th><th>Ações</th></tr></thead>
+                            <tbody>
+                                {recentes.map(ped => (
+                                    <tr key={ped.id}>
+                                        <td>{ped.date ? new Date(ped.date + 'T00:00:00').toLocaleDateString('pt-BR') : '-'}</td>
+                                        <td style={{ fontWeight: '700' }}>{ped.numeroPedido}</td>
+                                        <td>{ped.clienteNome}</td>
+                                        <td>{ped.clienteTelefone || '-'}</td>
+                                        <td>{ped.canal || '-'}</td>
+                                        <td>{num(ped.valorFrete) > 0 ? fmt(num(ped.valorFrete)) : '-'}<div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>{num(ped.valorFrete) > 0 ? (ped.fretePagoPor || 'Empresa') : ''}</div></td>
+                                        <td><div style={{ display: 'flex', gap: '0.4rem' }}>
+                                            <button className="btn btn-secondary btn-small" title="Imprimir etiqueta" onClick={() => imprimir(ped)}>🖨️</button>
+                                            <button className="btn btn-primary btn-small" title="Editar" onClick={() => handleEdit(ped)}>✏️</button>
+                                            <button className="btn btn-danger btn-small" title="Excluir" onClick={() => handleDelete(ped)}>🗑️</button>
+                                        </div></td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                )}
+            </div>
+        </div>
+    );
 }
 
 function FechamentoPage({ storeId, storeName, exchanges, metas, vendedoras, fechamentos, showToast }) {
@@ -7651,7 +7864,7 @@ const FORMAS_PGTO = ['Dinheiro', 'PIX', 'Débito', 'Crédito à Vista', 'Crédit
 function VendasPage({ storeId, storeName, inventory, vendas, vendedoras, campanhas, onSaveVendedoras, showToast }) {
     const todayStr = new Date().toISOString().split('T')[0];
     const [novaVendedora, setNovaVendedora] = useState('');
-    const [form, setForm] = useState({ date: todayStr, vendedora: '', ticket: '', customerName: '', customerCPF: '' });
+    const [form, setForm] = useState({ date: todayStr, vendedora: '', ticket: '', customerName: '', customerCPF: '', customerPhone: '' });
     const [pagamentos, setPagamentos] = useState([{ forma: 'Dinheiro', valor: '', parcelas: '1' }]);
     const [descTipo, setDescTipo] = useState('nenhum'); // nenhum | valor | percentual
     const [descInput, setDescInput] = useState('');
@@ -7758,7 +7971,7 @@ function VendasPage({ storeId, storeName, inventory, vendas, vendedoras, campanh
                 total, status: temDesconto ? 'pendente' : 'aprovada', aprovadoPor: temDesconto ? '' : '—'
             });
             setItems([]);
-            setForm({ date: form.date, vendedora: form.vendedora, ticket: '', customerName: '', customerCPF: '' });
+            setForm({ date: form.date, vendedora: form.vendedora, ticket: '', customerName: '', customerCPF: '', customerPhone: '' });
             setPagamentos([{ forma: 'Dinheiro', valor: '', parcelas: '1' }]);
             setDescTipo('nenhum'); setDescInput(''); setDescMotivo(''); setCampanhaId(''); setDescItem('');
             showToast(temDesconto ? 'Venda registrada! Desconto aguardando aprovação da Administração 🔒' : 'Venda registrada! 🎉');
@@ -7916,6 +8129,7 @@ function VendasPage({ storeId, storeName, inventory, vendas, vendedoras, campanh
                 <div className="form-row">
                     <div className="form-group"><label className="form-label">Nome do Cliente</label><input className="form-input" value={form.customerName} onChange={e => setF('customerName', e.target.value)} placeholder="Nome completo" /></div>
                     <div className="form-group"><label className="form-label">CPF do Cliente</label><input className="form-input" inputMode="numeric" value={form.customerCPF} onChange={e => setF('customerCPF', e.target.value)} placeholder="000.000.000-00" /></div>
+                    <div className="form-group"><label className="form-label">Telefone do Cliente</label><input className="form-input" inputMode="tel" value={form.customerPhone} onChange={e => setF('customerPhone', e.target.value)} placeholder="(11) 90000-0000" /></div>
                 </div>
                 <div style={{ borderTop:'1px solid var(--border)', paddingTop:'1.5rem', marginBottom:'1.5rem' }}>
                     <div style={{ fontWeight:'700', marginBottom:'1rem' }}>🏷️ Desconto (opcional)</div>
@@ -8099,6 +8313,7 @@ function PrintVendaCupom({ venda, storeName }) {
                 <div className="receipt-row"><span>Data:</span><strong>{parseDateKey(venda.date) ? parseDateKey(venda.date).toLocaleDateString('pt-BR') : venda.date}</strong></div>
                 {venda.customerName && <div className="receipt-row"><span>Cliente:</span><strong>{venda.customerName}</strong></div>}
                 {venda.customerCPF && <div className="receipt-row"><span>CPF:</span><strong>{venda.customerCPF}</strong></div>}
+                {venda.customerPhone && <div className="receipt-row"><span>Telefone:</span><strong>{venda.customerPhone}</strong></div>}
                 <div className="receipt-row"><span>Vendedora:</span><strong>{venda.vendedora}</strong></div>
                 <hr className="receipt-divider" />
                 <div className="receipt-section-title">PRODUTOS</div>
